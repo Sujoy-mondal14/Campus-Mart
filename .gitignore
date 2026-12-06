@@ -1,0 +1,52 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+build/
+
+# Environment variables (keep templates)
+.env
+.env.*
+!.env.example
+*.local
+serverless.env.yml
+
+# Serverless Framework & AWS
+.serverless/
+.serverless_plugins/
+.webpack/
+.esbuild/
+
+# Vercel
+.vercel/
+
+# Firebase & service account / private keys
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+*firebase-adminsdk*.json
+serviceAccountKey*.json
+*.pem
+*.key
+
+# Logs & caches
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.vite/
+.cache/
+.eslintcache
+coverage/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Docs
+DEPLOY.md

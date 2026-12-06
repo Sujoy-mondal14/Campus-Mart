@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isValidId(val) {
+      return val is string && val.size() > 0 && val.size() <= 128;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isRoomParticipant(roomId) {
+      let room = get(/databases/$(database)/documents/rooms/$(roomId));
+      return room != null && request.auth.uid in room.data.participants;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasOnly([
+               'productId', 'buyerId', 'sellerId', 'participants',
+               'orderId', 'lastMessage', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasAll([
+               'productId', 'buyerId', 'sellerId', 'participants',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.productId) &&
+             isValidId(data.buyerId) &&
+             isValidId(data.sellerId) &&
+             data.buyerId != data.sellerId &&
+             data.participants is list &&
+             data.participants.size() == 2 &&
+             data.buyerId in data.participants &&
+             data.sellerId in data.participants &&
+             (!('orderId' in data) || data.orderId == null || isValidId(data.orderId)) &&
+             isOptionalString(data, 'lastMessage', 2000) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasOnly([
+               'senderId', 'type', 'text', 'offerAmount', 'createdAt'
+             ]) &&
+             data.keys().hasAll(['senderId', 'type', 'createdAt']) &&
+             isValidId(data.senderId) &&
+             data.type in ['text', 'offer', 'offer_rejected', 'offer_accepted'] &&
+             isOptionalString(data, 'text', 2000) &&
+             (data.type != 'text' || ('text' in data && data.text is string && data.text.size() > 0)) &&
+             (data.type == 'offer'
+               ? ('offerAmount' in data && data.offerAmount is number && data.offerAmount > 0 && data.offerAmount <= 10000000)
+               : (!('offerAmount' in data) || data.offerAmount == null ||
+                  (data.type in ['offer_rejected', 'offer_accepted'] &&
+                   data.offerAmount is number && data.offerAmount > 0 && data.offerAmount <= 10000000))) &&
+             data.createdAt is timestamp;
+    }
+
+    match /rooms/{roomId} {
+      // Mitigation 3: Room access restricted to authenticated participants
+      allow get: if isAuthenticated() && (resource == null || request.auth.uid in resource.data.participants);
+      allow list: if isAuthenticated() && request.auth.uid in resource.data.participants;
+
+      allow create: if isAuthenticated() &&
+                    isValidRoom(request.resource.data) &&
+                    request.auth.uid == request.resource.data.buyerId &&
+                    roomId == request.resource.data.productId + '_' + request.resource.data.buyerId &&
+                    (!('orderId' in request.resource.data) || request.resource.data.orderId == null) &&
+                    request.resource.data.createdAt == request.time &&
+                    request.resource.data.updatedAt == request.time;
+
+      // orderId is Admin-SDK-only; participants may only update lastMessage and updatedAt
+      allow update: if isAuthenticated() &&
+                    request.auth.uid in resource.data.participants &&
+                    isValidRoom(request.resource.data) &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessage', 'updatedAt']) &&
+                    (request.resource.data.updatedAt == resource.data.updatedAt ||
+                     request.resource.data.updatedAt == request.time);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if isAuthenticated() && isRoomParticipant(roomId);
+
+        // offer_accepted is written exclusively by Lambda Admin SDK on Order creation
+        allow create: if isAuthenticated() &&
+                      isRoomParticipant(roomId) &&
+                      isValidMessage(request.resource.data) &&
+                      request.resource.data.senderId == request.auth.uid &&
+                      request.resource.data.type in ['text', 'offer', 'offer_rejected'] &&
+                      request.resource.data.createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
